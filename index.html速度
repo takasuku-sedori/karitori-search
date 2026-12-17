@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://api.keepa.com; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>刈り取りサーチ</title>
+<style>
+/* 左: 条件パネル / 右(下): 進行状況と結果表。数字は等幅、値札の緑をアクセントに */
+:root{
+  --bg:#f5f6f4; --surface:#ffffff; --fg:#1c2420; --muted:#5b6862; --line:#d8ded9;
+  --accent:#0f6b4f; --accent-fg:#ffffff; --accent-soft:#e1f0e9; --warn:#975800; --warn-soft:#fbf0dc;
+  --neg:#b3261e; --zebra:#f9faf9;
+  --font-body:"Hiragino Sans","Yu Gothic UI","Meiryo","Noto Sans JP",system-ui,sans-serif;
+  --font-num:ui-monospace,"SFMono-Regular",Consolas,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root{
+  --bg:#111513; --surface:#1a201d; --fg:#e3eae6; --muted:#9aa8a0; --line:#2e3833;
+  --accent:#5cc79f; --accent-fg:#0d1a14; --accent-soft:#183329; --warn:#e6a94a; --warn-soft:#302512;
+  --neg:#ff8a80; --zebra:#1e2521; color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:14px;line-height:1.6}
+.wrap{max-width:1440px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-right)) 48px max(16px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:16px}
+header h1{margin:0;font-size:1.5rem}
+header p{margin:2px 0 0;color:var(--muted);font-size:.88rem}
+.grid{display:grid;grid-template-columns:340px minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.panel h2{margin:0;font-size:.95rem}
+fieldset{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+legend{font-weight:600;font-size:.85rem;color:var(--accent);margin-bottom:4px;padding:0}
+.hint{color:var(--muted);font-size:.78rem;margin:0}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+label.f{display:flex;flex-direction:column;gap:2px;font-size:.8rem;color:var(--muted)}
+input[type=text],input[type=number],input[type=password],select{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:6px 8px;width:100%;min-width:0}
+.cats{display:flex;flex-wrap:wrap;gap:4px;max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:4px;padding:6px}
+.cats label{display:flex;gap:4px;align-items:center;font-size:.78rem;background:var(--bg);border-radius:4px;padding:2px 6px;cursor:pointer}
+.chk{display:flex;gap:6px;align-items:center;font-size:.85rem}
+button{font:inherit;cursor:pointer;border-radius:4px;padding:8px 14px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);font-weight:600}
+button.ghost{background:transparent;color:var(--accent)}
+button:disabled{opacity:.5;cursor:not-allowed}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.status{display:flex;flex-direction:column;gap:6px}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden}
+.bar>div{height:100%;width:0;background:var(--accent);transition:width .3s}
+.log{font-family:var(--font-num);font-size:.78rem;color:var(--muted);max-height:120px;overflow:auto;white-space:pre-wrap;margin:0}
+.stats{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline}
+.stat b{font-family:var(--font-num);font-size:1.4rem;font-weight:500;color:var(--accent)}
+.stat span{color:var(--muted);font-size:.82rem;margin-left:4px}
+.note{background:var(--warn-soft);border-left:3px solid var(--warn);padding:8px 12px;font-size:.82rem}
+.note ul{margin:0;padding-left:1.2em}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tools input[type=search]{flex:1 1 200px;font:inherit;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:6px 10px;min-width:0}
+.tools select{flex:0 1 200px;width:auto}
+.count{color:var(--muted);font-size:.82rem;margin-left:auto}
+.tbl{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:6px}
+table{border-collapse:collapse;width:100%;min-width:1300px;font-size:.82rem}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{position:sticky;top:0;background:var(--surface);color:var(--muted);font-weight:500;white-space:nowrap;cursor:pointer;font-size:.76rem}
+th[aria-sort=ascending]::after{content:" ▲";color:var(--accent)}
+th[aria-sort=descending]::after{content:" ▼";color:var(--accent)}
+tbody tr:nth-child(even){background:var(--zebra)}
+td.num{text-align:right;font-family:var(--font-num);white-space:nowrap}
+th.num{text-align:right}
+td.name{min-width:240px;max-width:360px}
+td.name a{color:var(--fg)}
+td.cat{color:var(--muted);font-size:.76rem;min-width:120px}
+td.asin{font-family:var(--font-num)}
+.profit{color:var(--accent);font-weight:600}
+.neg{color:var(--neg)}
+.dash{color:var(--muted)}
+a.k{color:var(--accent)}
+.empty{padding:24px;color:var(--muted);text-align:center}
+.keyrow{display:flex;gap:6px}
+.keyrow input{flex:1}
+.keyrow button{padding:6px 10px;font-weight:500}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>刈り取りサーチ</h1>
+    <p>Amazon本体が値下げ中の商品から、FBAで売ると利益が出そうな商品を Keepa で探します。仕入値＝Amazonの今の価格、売値＝Amazonの90日平均。</p>
+  </header>
+
+  <div class="grid">
+    <form class="panel" id="form" autocomplete="off">
+      <fieldset>
+        <legend>Keepa API キー</legend>
+        <div class="keyrow">
+          <input id="key" type="password" placeholder="Private API access key" aria-label="Keepa API キー">
+          <button type="button" class="ghost" id="showKey">表示</button>
+        </div>
+        <label class="chk"><input id="saveKey" type="checkbox" checked> このブラウザに保存する</label>
+        <p class="hint">キーはこのブラウザの中だけに保存され、Keepa 以外には送られません。共用パソコンではチェックを外してください。</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>利益の条件</legend>
+        <div class="row">
+          <label class="f">利益の下限（円）<input id="profit" type="number" min="1" value="500"></label>
+          <label class="f">利益率の下限（%）<input id="margin" type="number" min="1" max="90" value="12"></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>検索条件（厳しくするほど早く終わります）</legend>
+        <div class="row">
+          <label class="f">月間購入数の下限<input id="sold" type="number" min="1" value="50"></label>
+          <label class="f">ランキングの上限<input id="rankMax" type="number" min="1" placeholder="指定なし"></label>
+          <label class="f">出品者数の下限<input id="sellers" type="number" min="1" value="2"></label>
+          <label class="f">出品者数の上限<input id="sellersMax" type="number" min="1" placeholder="指定なし"></label>
+          <label class="f">仕入値の下限（円）<input id="priceMin" type="number" min="1" placeholder="指定なし"></label>
+          <label class="f">仕入値の上限（円）<input id="priceMax" type="number" min="1" placeholder="指定なし"></label>
+          <label class="f">値下がり率の下限（%）<input id="dropPct" type="number" min="1" max="99" placeholder="自動"></label>
+          <label class="f">最大取得件数<input id="max" type="number" min="1" max="10000" value="10000"></label>
+        </div>
+        <p class="hint">出品者数は Amazon 本体を含みます。下限 2 で「Amazon しか売っていない商品」を除外します。</p>
+        <label class="f">カテゴリ（何も選ばなければすべて）</label>
+        <div class="cats" id="cats"></div>
+        <label class="f">除外するカテゴリ</label>
+        <div class="cats" id="catsEx"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>結果から外す（時間は短くなりません）</legend>
+        <label class="f">除外するブランド（「,」区切り）<input id="brandsEx" type="text" placeholder="例: Sony, Dyson, レゴ"></label>
+        <label class="chk"><input id="dropCheaper" type="checkbox"> Amazonより安い出品者がいる商品を外す</label>
+      </fieldset>
+
+      <div class="btns">
+        <button type="button" id="local" class="ghost" title="今日すでに取得した商品だけで、条件を変えて判定し直します">取得済みで絞り込む（すぐ）</button>
+        <button type="button" id="estimate" class="ghost">件数と時間を調べる</button>
+        <button type="submit" id="start">検索を開始</button>
+        <button type="button" id="stop" class="ghost" disabled>停止</button>
+      </div>
+      <p class="hint">「取得済みで絞り込む」は今日取得した商品から条件を変えて探し直します。Keepa のトークンを使わないので、待ち時間なしで結果が出ます。</p>
+    </form>
+
+    <section style="display:flex;flex-direction:column;gap:12px;min-width:0">
+      <div class="panel status">
+        <h2 id="statusTitle">準備ができています</h2>
+        <div class="bar"><div id="prog"></div></div>
+        <pre class="log" id="log">キーと条件を入れて「件数と時間を調べる」か「検索を開始」を押してください。
+検索中はこのタブを開いたままにしてください。途中で閉じても、同じ日なら取得済みの分は飛ばして続きから進みます。</pre>
+      </div>
+
+      <div class="stats" id="stats" hidden>
+        <div class="stat"><b id="sHits">0</b><span>件 該当</span></div>
+        <div class="stat"><b id="sChecked">0</b><span>件 判定</span></div>
+        <div class="stat"><b id="sLack">0</b><span>件 データ不足</span></div>
+      </div>
+
+      <aside class="note">
+        <ul>
+          <li>売値の「90日平均」はセール前の定価期間を含み、実際の売値より高く出ることがあります。Keepa のグラフで確認してから仕入れてください。</li>
+          <li>「Amazonより安い出品者」に値がある商品は、すでに安く売っている出品者がいます。</li>
+          <li>Amazon は転売目的と判断した注文をキャンセルすることがあり、購入数の制限もあります。出品制限のあるブランドは要確認です。</li>
+        </ul>
+      </aside>
+
+      <div class="tools">
+        <input id="q" type="search" placeholder="商品名・ASINで絞り込み" aria-label="商品名・ASINで絞り込み">
+        <select id="fcat" aria-label="カテゴリで絞り込み"><option value="">すべてのカテゴリ</option></select>
+        <label class="chk"><input id="flow" type="checkbox"> 安い出品者ありのみ</label>
+        <button type="button" class="ghost" id="dl">CSVで保存</button>
+        <span class="count" id="count"></span>
+      </div>
+      <div class="tbl"><table><thead><tr id="head"></tr></thead><tbody id="body"><tr><td class="empty" colspan="15">結果はここに表示されます。</td></tr></tbody></table></div>
+    </section>
+  </div>
+</div>
+
+<script>
+const API='https://api.keepa.com';
+const CATS={"ファッション":2229202051,"ホーム＆キッチン":3828871,"家電＆カメラ":3210981,"大型家電":2277724051,"パソコン・周辺機器":2127209051,"車＆バイク":2017304051,"DIY・工具・ガーデン":2016929051,"スポーツ＆アウトドア":14304371,"産業・研究開発用品":3445393051,"文房具・オフィス用品":86731051,"ホビー":2277721051,"おもちゃ":13299531,"ゲーム":637394,"ペット用品":2127212051,"ビューティー":52374051,"ドラッグストア":160384011,"食品・飲料・お酒":57239051,"ベビー＆マタニティ":344845011,"楽器・音響機器":2123629051,"本":465392,"洋書":52033011,"ミュージック":561956,"DVD":561958,"PCソフト":637392,"Amazonデバイス・アクセサリ":4976279051};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const FIELDS=['profit','margin','sold','rankMax','sellers','sellersMax','priceMin','priceMax','dropPct','max','brandsEx'];
+
+// ---------- 画面の準備
+for(const [box,name] of [['cats','c'],['catsEx','x']]){
+  $(box).innerHTML=Object.keys(CATS).map(c=>`<label><input type="checkbox" name="${name}" value="${esc(c)}">${esc(c)}</label>`).join('');
+}
+function loadForm(){
+  const k=store.get('karitori_key'); if(k)$('key').value=k;
+  let s={};try{s=JSON.parse(store.get('karitori_settings')||'{}')}catch(e){}
+  FIELDS.forEach(f=>{if(s[f]!=null)$(f).value=s[f]});
+  if(s.dropCheaper)$('dropCheaper').checked=true;
+  (s.cats||[]).forEach(c=>{const el=document.querySelector(`input[name=c][value="${c}"]`);if(el)el.checked=true});
+  (s.catsEx||[]).forEach(c=>{const el=document.querySelector(`input[name=x][value="${c}"]`);if(el)el.checked=true});
+}
+function readForm(){
+  const n=id=>{const v=$(id).value.trim();return v===''?null:Number(v)};
+  const s={profit:n('profit')??500,margin:n('margin')??12,sold:n('sold')??50,rankMax:n('rankMax'),sellers:n('sellers')??2,
+    sellersMax:n('sellersMax'),priceMin:n('priceMin'),priceMax:n('priceMax'),dropPct:n('dropPct'),max:Math.min(10000,n('max')??10000),
+    brandsEx:$('brandsEx').value,dropCheaper:$('dropCheaper').checked,
+    cats:[...document.querySelectorAll('input[name=c]:checked')].map(e=>e.value),
+    catsEx:[...document.querySelectorAll('input[name=x]:checked')].map(e=>e.value)};
+  store.set('karitori_settings',JSON.stringify(Object.assign({},s,{brandsEx:$('brandsEx').value})));
+  const key=$('key').value.trim();
+  if($('saveKey').checked&&key)store.set('karitori_key',key);else store.del('karitori_key');
+  return {s,key};
+}
+$('showKey').onclick=()=>{const t=$('key').type==='password';$('key').type=t?'text':'password';$('showKey').textContent=t?'隠す':'表示';};
+
+// ---------- ログ・進行状況
+function log(msg){const t=new Date().toLocaleTimeString('ja-JP',{hour12:false});const el=$('log');el.textContent+=`\n${t} ${msg}`;el.scrollTop=el.scrollHeight;}
+function title(t){$('statusTitle').textContent=t;}
+function prog(p){$('prog').style.width=Math.max(0,Math.min(100,p))+'%';}
+
+// ---------- Keepa
+class Keepa{
+  constructor(key){this.key=key;this.left=null;this.rate=null;this.stopped=false;}
+  async get(path,params){
+    const url=`${API}/${path}?`+new URLSearchParams(Object.assign({},params,{key:this.key}));
+    for(let i=0;i<30;i++){
+      if(this.stopped)throw new Error('STOP');
+      let res,data={};
+      try{const ac=new AbortController();const tm=setTimeout(()=>ac.abort(),90000);res=await fetch(url,{signal:ac.signal});data=await res.json().catch(()=>({}));clearTimeout(tm);}
+      catch(e){log('通信エラーのため再試行します');await this.wait(Math.min(60,2**i)*1000);continue;}
+      if('tokensLeft' in data)this.left=data.tokensLeft;
+      if('refillRate' in data)this.rate=data.refillRate;
+      if(res.status===429){const w=Math.max(5,(data.refillIn||60000)/1000+1);log(`トークン不足のため ${Math.round(w)} 秒待ちます`);await this.wait(w*1000);continue;}
+      if([500,502,503,504].includes(res.status)){await this.wait(Math.min(60,2**i)*1000);continue;}
+      if(!res.ok)throw new Error(res.status>=400&&res.status<404?'KEY':'HTTP'+res.status);
+      return data;
+    }
+    throw new Error('RETRY');
+  }
+  async wait(ms){const end=Date.now()+ms;while(Date.now()<end){if(this.stopped)throw new Error('STOP');await sleep(Math.min(1000,end-Date.now()));}}
+  async waitFor(n){
+    // Keepa は残りトークンがプラスなら、足りない分をマイナスにして取得できる。プラスに戻るまでだけ待つ
+    if(this.left==null||!this.rate||this.left>0)return;
+    const secs=(1-this.left)/this.rate*60+2;
+    title(`トークン回復待ち（約 ${Math.ceil(secs/60)} 分）`);log(`Keepa のトークンが残り ${Math.max(0,this.left)} です。1分に ${this.rate} ずつ回復するので、約 ${Math.ceil(secs/60)} 分待ってから自動で再開します。`);
+    await this.wait(secs*1000);await this.get('token',{});
+  }
+}
+function selection(s,perPage,page){
+  const minDelta=s.profit+200;
+  const sel={availabilityAmazon:[0],current_AMAZON_gte:Math.round(s.priceMin||1),avg90_AMAZON_gte:minDelta,monthlySold_gte:s.sold,
+    current_COUNT_NEW_gte:s.sellers,productType:[0],deltaPercent90_AMAZON_gte:Math.round(s.dropPct||Math.floor(s.margin)+5),
+    delta90_AMAZON_gte:minDelta,sort:[['monthlySold','desc']],perPage,page};
+  if(s.priceMax)sel.current_AMAZON_lte=Math.round(s.priceMax);
+  if(s.sellersMax)sel.current_COUNT_NEW_lte=Math.round(s.sellersMax);
+  if(s.rankMax)sel.current_SALES_lte=Math.round(s.rankMax);
+  if(s.cats.length)sel.rootCategory=s.cats.map(c=>CATS[c]);
+  if(s.catsEx.length)sel.categories_exclude=s.catsEx.map(c=>CATS[c]);
+  return sel;
+}
+async function findAsins(k,s){
+  const qk='karitori_q_'+JSON.stringify(selection(s,1000,0))+'_'+s.max;
+  try{const c=JSON.parse(store.get('karitori_qcache')||'{}');const e=c[qk];
+    if(e&&Date.now()-e.t<60*60e3){log(`同じ条件の候補一覧を再利用しました（${e.asins.length} 件・トークン不要）`);return {asins:e.asins,total:e.total};}}catch(e){}
+  let asins=[],page=0,total=0;
+  while(asins.length<s.max){
+    const d=await k.get('query',{domain:5,selection:JSON.stringify(selection(s,1000,page))});
+    const got=d.asinList||[];total=d.totalResults??total;asins=asins.concat(got);
+    log(`候補を検索中… ${asins.length} 件`);
+    if(got.length<1000)break;page++;
+  }
+  const out={asins:[...new Set(asins)].slice(0,s.max),total};
+  try{const c=JSON.parse(store.get('karitori_qcache')||'{}');for(const key in c)if(Date.now()-c[key].t>=60*60e3)delete c[key];
+    c[qk]=Object.assign({t:Date.now()},out);store.set('karitori_qcache',JSON.stringify(c));}catch(e){}
+  return out;
+}
+
+// ---------- その日の取得済みデータ（IndexedDB）
+const today=()=>new Date(Date.now()+9*3600e3).toISOString().slice(0,10);
+function idb(){return new Promise((ok,ng)=>{const r=indexedDB.open('karitori',1);r.onupgradeneeded=()=>r.result.createObjectStore('p');r.onsuccess=()=>ok(r.result);r.onerror=()=>ng(r.error);});}
+async function cacheGetAll(){
+  try{const db=await idb();return await new Promise(ok=>{const out={};const tx=db.transaction('p');const st=tx.objectStore('p');
+    const req=st.openCursor();req.onsuccess=()=>{const c=req.result;if(c){if(c.value.d===today())out[c.key]=c.value;c.continue();}else ok(out);};req.onerror=()=>ok(out);});}
+  catch(e){return {};}
+}
+async function cachePut(list){
+  try{const db=await idb();await new Promise(ok=>{const tx=db.transaction('p','readwrite');const st=tx.objectStore('p');list.forEach(p=>st.put(p,p.a));tx.oncomplete=ok;tx.onerror=ok;});}catch(e){}
+}
+async function cachePurgeOld(){
+  try{const db=await idb();const tx=db.transaction('p','readwrite');const st=tx.objectStore('p');const req=st.openCursor();
+    req.onsuccess=()=>{const c=req.result;if(c){if(c.value.d!==today())c.delete();c.continue();}};}catch(e){}
+}
+function compact(p){
+  const st=p.stats||{},cur=st.current||[],avg=st.avg90||[];
+  const v=(a,i)=>(a[i]!=null&&a[i]>0)?a[i]:null;
+  const fees=p.fbaFees||{};let fba=fees.pickAndPackFee;if(fba==null||fba<0)fba=null;
+  const cats=(p.categoryTree||[]).map(c=>c.name).filter(Boolean).slice(0,2).join(' > ');
+  return {a:p.asin,d:today(),t:(p.title||'').trim(),b:p.brand||'',c:cats,m:p.monthlySold??null,
+    r:p.referralFeePercentage??p.referralFeePercent??null,f:fba,buy:v(cur,0),nw:v(cur,1),rk:v(cur,3),sl:v(cur,11),sell:v(avg,0)};
+}
+
+// ---------- 判定
+function evaluate(p,s,brands){
+  const row={asin:p.a,name:p.t,brand:p.b,cat:p.c,sellers:p.sl,sold:p.m,buy:p.buy,sell:p.sell,drop:null,fee:null,fba:p.f,profit:null,margin:null,low:null,lowProfit:null,rank:p.rk};
+  if([p.buy,p.sell,p.m,p.sl,p.r,p.f].some(x=>x==null))return {row,state:'lack'};
+  const fee=Math.floor(p.sell*p.r/100),profit=p.sell-fee-p.f-p.buy,margin=profit/p.sell;
+  Object.assign(row,{drop:Math.round((p.sell-p.buy)/p.sell*1000)/10,fee,profit,margin:Math.round(margin*1000)/10});
+  if(p.nw&&p.nw<p.buy){row.low=p.nw;row.lowProfit=p.nw-Math.floor(p.nw*p.r/100)-p.f-p.buy;}
+  let ok=p.m>=s.sold&&p.sl>=s.sellers&&profit>=s.profit&&margin>=s.margin/100&&p.buy<p.sell;
+  if(ok&&brands.length&&brands.some(b=>(p.b||'').toLowerCase().includes(b)))ok=false;
+  if(ok&&s.dropCheaper&&row.low!=null)ok=false;
+  return {row,state:ok?'hit':'out'};
+}
+
+// ---------- 実行
+let K=null,RESULT=[];
+function busy(b){$('start').disabled=b;$('estimate').disabled=b;$('local').disabled=b;$('stop').disabled=!b;}
+$('stop').onclick=()=>{if(K){K.stopped=true;log('停止しています…');}};
+function explain(e){
+  if(e.message==='STOP'){title('停止しました');log('停止しました。同じ日に再開すれば、取得済みの分は飛ばして続きから進みます。');}
+  else if(e.message==='KEY'){title('Keepa に接続できません');log('API キーが正しいか、Keepa の API プランが有効か確認してください。');}
+  else{title('エラーで止まりました');log('通信エラーで止まりました。時間をおいてもう一度「検索を開始」を押してください。（'+e.message+'）');}
+}
+async function prepare(){
+  const {s,key}=readForm();
+  if(!key){title('API キーを入れてください');$('key').focus();return null;}
+  K=new Keepa(key);$('log').textContent='';busy(true);prog(0);
+  title('Keepa に接続中…');
+  const t=await K.get('token',{});
+  log(`接続OK  トークン残 ${t.tokensLeft} / 1分あたり ${t.refillRate} 回復`);
+  title('候補を検索中…');
+  const {asins,total}=await findAsins(K,s);
+  const cached=await cacheGetAll();
+  const todo=asins.filter(a=>!cached[a]);
+  const left=K.left||0,rate=K.rate||5;
+  const mins=(left>0?0:(1-left)/rate)+Math.max(0,todo.length-Math.max(0,left)-Math.min(100,todo.length))/rate;
+  const est=mins<0.5?'すぐ（数秒〜1分）':mins>=60?`約 ${(mins/60).toFixed(1)} 時間`:`約 ${Math.round(mins)} 分`;
+  log(`候補 ${asins.length} 件（全体 ${total} 件）、うち未取得 ${todo.length} 件 → ${todo.length?est:'取得不要'}（${todo.length} トークン）`);
+  return {s,asins,cached,todo,est};
+}
+$('estimate').onclick=async()=>{
+  try{const r=await prepare();if(!r)return;
+    title(r.asins.length?`見積もり: 候補 ${r.asins.length} 件・取得は ${r.todo.length?r.est:'不要'}（まだ検索していません）`:'条件に合う候補がありません');
+    if(r.asins.length)log('これは見積もりだけです。結果を出すには「検索を開始」を押してください。');
+    if(r.todo.length>300)log('時間を短くするには、仕入値の上限・カテゴリ・ランキングの上限などで絞ってください。');}
+  catch(e){explain(e);}finally{busy(false);}
+};
+$('form').onsubmit=async ev=>{
+  ev.preventDefault();
+  try{
+    const r=await prepare();if(!r)return;
+    if(!r.asins.length){title('条件に合う候補がありません');log('検索条件をゆるめてみてください。');return;}
+    cachePurgeOld();
+    const {s,asins,cached,todo}=r;
+    for(let i=0;i<todo.length;i+=100){
+      const batch=todo.slice(i,i+100);
+      await K.waitFor(batch.length);
+      title(`商品データを取得中… ${i}/${todo.length} 件`);
+      const d=await K.get('product',{domain:5,asin:batch.join(','),stats:90,history:0});
+      const list=(d.products||[]).map(compact);list.forEach(p=>cached[p.a]=p);await cachePut(list);
+      prog((i+batch.length)/todo.length*100);
+      log(`商品データ取得 ${Math.min(i+100,todo.length)}/${todo.length} 件`);
+      render(build(asins,cached,s));
+    }
+    prog(100);
+    const res=build(asins,cached,s);render(res);
+    title(`完了: 該当 ${res.hits} 件`);
+    log(`完了: 該当 ${res.hits} 件 / 判定 ${res.checked} 件 / データ不足 ${res.lack} 件`);
+  }catch(e){explain(e);}finally{busy(false);}
+};
+function matchSearch(p,s){
+  const minDelta=s.profit+200,drop=s.dropPct||Math.floor(s.margin)+5,root=(p.c||'').split(' > ')[0];
+  if(p.buy==null||p.sell==null)return true;
+  if(s.priceMin&&p.buy<s.priceMin)return false;
+  if(s.priceMax&&p.buy>s.priceMax)return false;
+  if(s.rankMax&&(p.rk==null||p.rk>s.rankMax))return false;
+  if(s.sellersMax&&p.sl!=null&&p.sl>s.sellersMax)return false;
+  if(p.sell-p.buy<minDelta||(p.sell-p.buy)/p.sell*100<drop)return false;
+  if(s.cats.length&&!s.cats.includes(root))return false;
+  if(s.catsEx.length&&s.catsEx.includes(root))return false;
+  return true;
+}
+$('local').onclick=async()=>{
+  const {s}=readForm();$('log').textContent='';prog(100);
+  const cached=await cacheGetAll();const all=Object.values(cached);
+  if(!all.length){title('今日取得した商品がまだありません');log('先に「検索を開始」で一度検索してください。');return;}
+  const asins=all.filter(p=>matchSearch(p,s)).map(p=>p.a);
+  const res=build(asins,cached,s);render(res);
+  title(`完了: 該当 ${res.hits} 件（取得済みデータから）`);
+  log(`今日取得した ${all.length} 件のうち、条件に合う ${res.checked} 件を判定 → 該当 ${res.hits} 件（トークン不要）`);
+  log('取得済みの中から探すため、まだ取得していない商品は含まれません。新しい商品も探すときは「検索を開始」を押してください。');
+};
+function build(asins,cached,s){
+  const brands=(s.brandsEx||'').replace(/、/g,',').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
+  let hits=[],checked=0,lack=0;
+  for(const a of asins){const p=cached[a];if(!p)continue;checked++;const {row,state}=evaluate(p,s,brands);if(state==='lack')lack++;if(state==='hit')hits.push(row);}
+  hits.sort((x,y)=>y.profit-x.profit||y.margin-x.margin);
+  return {rows:hits,hits:hits.length,checked,lack,stamp:new Date().toLocaleString('ja-JP')};
+}
+
+// ---------- 結果表
+const COLS=[{k:'name',l:'商品名',t:'s'},{k:'asin',l:'ASIN',t:'s'},{k:'cat',l:'カテゴリ',t:'s'},{k:'sellers',l:'出品者数',t:'n'},{k:'sold',l:'月間購入数',t:'n'},
+ {k:'buy',l:'仕入値',t:'n'},{k:'sell',l:'売値(90日平均)',t:'n'},{k:'drop',l:'値下がり率',t:'n',pct:1},{k:'fee',l:'販売手数料',t:'n'},{k:'fba',l:'FBA手数料',t:'n'},
+ {k:'profit',l:'利益',t:'n',hl:1},{k:'margin',l:'利益率',t:'n',pct:1},{k:'low',l:'Amazonより安い出品者',t:'n'},{k:'lowProfit',l:'その価格で売った場合の利益(参考)',t:'n'},{k:'keepa',l:'Keepa',t:'x'}];
+let sortK='profit',dir=-1,SHOWN=[];
+function head(){$('head').innerHTML=COLS.map(c=>`<th class="${c.t==='n'?'num':''}" data-k="${c.k}" ${c.k===sortK?`aria-sort="${dir<0?'descending':'ascending'}"`:''}>${c.l}</th>`).join('');}
+function render(res){
+  RESULT=res.rows;$('stats').hidden=false;$('sHits').textContent=res.hits;$('sChecked').textContent=res.checked;$('sLack').textContent=res.lack;
+  const top=r=>(r.cat||'').split(' > ')[0];const cur=$('fcat').value;
+  const cats=[...new Set(RESULT.map(top))].sort();
+  $('fcat').innerHTML='<option value="">すべてのカテゴリ</option>'+cats.map(c=>`<option value="${esc(c)}">${esc(c||'(なし)')}</option>`).join('');
+  if(cats.includes(cur))$('fcat').value=cur;
+  draw();
+}
+function draw(){
+  const q=$('q').value.trim().toLowerCase(),cat=$('fcat').value,low=$('flow').checked;
+  SHOWN=RESULT.filter(r=>(!q||r.name.toLowerCase().includes(q)||r.asin.toLowerCase().includes(q))&&(!cat||(r.cat||'').split(' > ')[0]===cat)&&(!low||r.low!=null));
+  const c=COLS.find(c=>c.k===sortK);
+  SHOWN.sort((A,B)=>{const a=A[sortK],b=B[sortK];if(a==null&&b==null)return 0;if(a==null)return 1;if(b==null)return -1;return (c.t==='n'?a-b:String(a).localeCompare(String(b),'ja'))*dir;});
+  $('count').textContent=`${SHOWN.length} / ${RESULT.length} 件表示`;
+  const f=(v,c)=>v==null?'<span class="dash">—</span>':c.pct?Number(v).toFixed(1)+'%':Number(v).toLocaleString('ja-JP');
+  $('body').innerHTML=SHOWN.map(r=>'<tr>'+COLS.map(c=>{
+    if(c.k==='name')return `<td class="name"><a href="https://www.amazon.co.jp/dp/${esc(r.asin)}" target="_blank" rel="noopener">${esc(r.name)}</a></td>`;
+    if(c.k==='keepa')return `<td><a class="k" href="https://keepa.com/#!product/5-${esc(r.asin)}" target="_blank" rel="noopener">Keepa</a></td>`;
+    if(c.t==='s')return `<td class="${c.k}">${esc(r[c.k])}</td>`;
+    return `<td class="num${c.hl?' profit':''}${c.k==='lowProfit'&&r[c.k]<0?' neg':''}">${f(r[c.k],c)}</td>`;}).join('')+'</tr>').join('')
+    ||'<tr><td class="empty" colspan="15">該当する商品はまだありません。</td></tr>';
+}
+$('head').onclick=e=>{const th=e.target.closest('th');if(!th)return;const k=th.dataset.k;if(k==='keepa')return;
+  if(k===sortK)dir=-dir;else{sortK=k;dir=COLS.find(c=>c.k===k).t==='n'?-1:1;}head();draw();};
+$('q').oninput=draw;$('fcat').onchange=draw;$('flow').onchange=draw;
+$('dl').onclick=()=>{
+  if(!SHOWN.length)return;
+  const hd=['ASIN','商品名','ブランド','カテゴリ','新品出品者数','月間購入数','仕入値','売値(Amazon90日平均)','値下がり率%','販売手数料','FBA手数料','利益','利益率%','Amazonより安い出品者','その価格で売った場合の利益(参考)','Amazon','Keepa'];
+  const q=v=>{v=v==null?'':String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+  const lines=SHOWN.map(r=>[r.asin,r.name,r.brand,r.cat,r.sellers,r.sold,r.buy,r.sell,r.drop,r.fee,r.fba,r.profit,r.margin,r.low,r.lowProfit,'https://www.amazon.co.jp/dp/'+r.asin,'https://keepa.com/#!product/5-'+r.asin].map(q).join(','));
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+[hd.join(',')].concat(lines).join('\r\n')],{type:'text/csv'}));
+  a.download=`刈り取り候補_${today()}.csv`;a.click();
+};
+loadForm();head();
+</script>
+</body>
+</html>

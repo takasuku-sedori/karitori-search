@@ -131,10 +131,12 @@ a.k{color:var(--accent)}
       </fieldset>
 
       <div class="btns">
+        <button type="button" id="local" class="ghost" title="今日すでに取得した商品だけで、条件を変えて判定し直します">取得済みで絞り込む（すぐ）</button>
         <button type="button" id="estimate" class="ghost">件数と時間を調べる</button>
         <button type="submit" id="start">検索を開始</button>
         <button type="button" id="stop" class="ghost" disabled>停止</button>
       </div>
+      <p class="hint">「取得済みで絞り込む」は今日取得した商品から条件を変えて探し直します。Keepa のトークンを使わないので、待ち時間なしで結果が出ます。</p>
     </form>
 
     <section style="display:flex;flex-direction:column;gap:12px;min-width:0">
@@ -232,9 +234,10 @@ class Keepa{
   }
   async wait(ms){const end=Date.now()+ms;while(Date.now()<end){if(this.stopped)throw new Error('STOP');await sleep(Math.min(1000,end-Date.now()));}}
   async waitFor(n){
-    if(this.left==null||!this.rate||this.left>=n)return;
-    const secs=(n-this.left)/this.rate*60+2;
-    title(`トークン回復待ち（約 ${Math.ceil(secs/60)} 分）`);
+    // Keepa は残りトークンがプラスなら、足りない分をマイナスにして取得できる。プラスに戻るまでだけ待つ
+    if(this.left==null||!this.rate||this.left>0)return;
+    const secs=(1-this.left)/this.rate*60+2;
+    title(`トークン回復待ち（約 ${Math.ceil(secs/60)} 分）`);log(`Keepa のトークンが残り ${Math.max(0,this.left)} です。1分に ${this.rate} ずつ回復するので、約 ${Math.ceil(secs/60)} 分待ってから自動で再開します。`);
     await this.wait(secs*1000);await this.get('token',{});
   }
 }
@@ -251,6 +254,9 @@ function selection(s,perPage,page){
   return sel;
 }
 async function findAsins(k,s){
+  const qk='karitori_q_'+JSON.stringify(selection(s,1000,0))+'_'+s.max;
+  try{const c=JSON.parse(store.get('karitori_qcache')||'{}');const e=c[qk];
+    if(e&&Date.now()-e.t<60*60e3){log(`同じ条件の候補一覧を再利用しました（${e.asins.length} 件・トークン不要）`);return {asins:e.asins,total:e.total};}}catch(e){}
   let asins=[],page=0,total=0;
   while(asins.length<s.max){
     const d=await k.get('query',{domain:5,selection:JSON.stringify(selection(s,1000,page))});
@@ -258,7 +264,10 @@ async function findAsins(k,s){
     log(`候補を検索中… ${asins.length} 件`);
     if(got.length<1000)break;page++;
   }
-  return {asins:[...new Set(asins)].slice(0,s.max),total};
+  const out={asins:[...new Set(asins)].slice(0,s.max),total};
+  try{const c=JSON.parse(store.get('karitori_qcache')||'{}');for(const key in c)if(Date.now()-c[key].t>=60*60e3)delete c[key];
+    c[qk]=Object.assign({t:Date.now()},out);store.set('karitori_qcache',JSON.stringify(c));}catch(e){}
+  return out;
 }
 
 // ---------- その日の取得済みデータ（IndexedDB）
@@ -300,7 +309,7 @@ function evaluate(p,s,brands){
 
 // ---------- 実行
 let K=null,RESULT=[];
-function busy(b){$('start').disabled=b;$('estimate').disabled=b;$('stop').disabled=!b;}
+function busy(b){$('start').disabled=b;$('estimate').disabled=b;$('local').disabled=b;$('stop').disabled=!b;}
 $('stop').onclick=()=>{if(K){K.stopped=true;log('停止しています…');}};
 function explain(e){
   if(e.message==='STOP'){title('停止しました');log('停止しました。同じ日に再開すれば、取得済みの分は飛ばして続きから進みます。');}
@@ -318,7 +327,8 @@ async function prepare(){
   const {asins,total}=await findAsins(K,s);
   const cached=await cacheGetAll();
   const todo=asins.filter(a=>!cached[a]);
-  const mins=Math.max(0,todo.length-(K.left||0))/(K.rate||5);
+  const left=K.left||0,rate=K.rate||5;
+  const mins=(left>0?0:(1-left)/rate)+Math.max(0,todo.length-Math.max(0,left)-Math.min(100,todo.length))/rate;
   const est=mins<0.5?'すぐ（数秒〜1分）':mins>=60?`約 ${(mins/60).toFixed(1)} 時間`:`約 ${Math.round(mins)} 分`;
   log(`候補 ${asins.length} 件（全体 ${total} 件）、うち未取得 ${todo.length} 件 → ${todo.length?est:'取得不要'}（${todo.length} トークン）`);
   return {s,asins,cached,todo,est};
@@ -352,6 +362,28 @@ $('form').onsubmit=async ev=>{
     title(`完了: 該当 ${res.hits} 件`);
     log(`完了: 該当 ${res.hits} 件 / 判定 ${res.checked} 件 / データ不足 ${res.lack} 件`);
   }catch(e){explain(e);}finally{busy(false);}
+};
+function matchSearch(p,s){
+  const minDelta=s.profit+200,drop=s.dropPct||Math.floor(s.margin)+5,root=(p.c||'').split(' > ')[0];
+  if(p.buy==null||p.sell==null)return true;
+  if(s.priceMin&&p.buy<s.priceMin)return false;
+  if(s.priceMax&&p.buy>s.priceMax)return false;
+  if(s.rankMax&&(p.rk==null||p.rk>s.rankMax))return false;
+  if(s.sellersMax&&p.sl!=null&&p.sl>s.sellersMax)return false;
+  if(p.sell-p.buy<minDelta||(p.sell-p.buy)/p.sell*100<drop)return false;
+  if(s.cats.length&&!s.cats.includes(root))return false;
+  if(s.catsEx.length&&s.catsEx.includes(root))return false;
+  return true;
+}
+$('local').onclick=async()=>{
+  const {s}=readForm();$('log').textContent='';prog(100);
+  const cached=await cacheGetAll();const all=Object.values(cached);
+  if(!all.length){title('今日取得した商品がまだありません');log('先に「検索を開始」で一度検索してください。');return;}
+  const asins=all.filter(p=>matchSearch(p,s)).map(p=>p.a);
+  const res=build(asins,cached,s);render(res);
+  title(`完了: 該当 ${res.hits} 件（取得済みデータから）`);
+  log(`今日取得した ${all.length} 件のうち、条件に合う ${res.checked} 件を判定 → 該当 ${res.hits} 件（トークン不要）`);
+  log('取得済みの中から探すため、まだ取得していない商品は含まれません。新しい商品も探すときは「検索を開始」を押してください。');
 };
 function build(asins,cached,s){
   const brands=(s.brandsEx||'').replace(/、/g,',').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);

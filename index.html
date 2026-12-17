@@ -219,7 +219,7 @@ class Keepa{
     for(let i=0;i<30;i++){
       if(this.stopped)throw new Error('STOP');
       let res,data={};
-      try{res=await fetch(url);data=await res.json().catch(()=>({}));}
+      try{const ac=new AbortController();const tm=setTimeout(()=>ac.abort(),90000);res=await fetch(url,{signal:ac.signal});data=await res.json().catch(()=>({}));clearTimeout(tm);}
       catch(e){log('通信エラーのため再試行します');await this.wait(Math.min(60,2**i)*1000);continue;}
       if('tokensLeft' in data)this.left=data.tokensLeft;
       if('refillRate' in data)this.rate=data.refillRate;
@@ -319,13 +319,15 @@ async function prepare(){
   const cached=await cacheGetAll();
   const todo=asins.filter(a=>!cached[a]);
   const mins=Math.max(0,todo.length-(K.left||0))/(K.rate||5);
-  const est=mins>=60?`約 ${(mins/60).toFixed(1)} 時間`:`約 ${Math.max(1,Math.round(mins))} 分`;
+  const est=mins<0.5?'すぐ（数秒〜1分）':mins>=60?`約 ${(mins/60).toFixed(1)} 時間`:`約 ${Math.round(mins)} 分`;
   log(`候補 ${asins.length} 件（全体 ${total} 件）、うち未取得 ${todo.length} 件 → ${todo.length?est:'取得不要'}（${todo.length} トークン）`);
   return {s,asins,cached,todo,est};
 }
 $('estimate').onclick=async()=>{
-  try{const r=await prepare();if(!r)return;title(r.asins.length?`候補 ${r.asins.length} 件・取得に ${r.todo.length?r.est:'0 分'}`:'条件に合う候補がありません');
-    if(r.todo.length)log('時間を短くするには、仕入値の上限・カテゴリ・ランキングの上限などで絞ってください。');}
+  try{const r=await prepare();if(!r)return;
+    title(r.asins.length?`見積もり: 候補 ${r.asins.length} 件・取得は ${r.todo.length?r.est:'不要'}（まだ検索していません）`:'条件に合う候補がありません');
+    if(r.asins.length)log('これは見積もりだけです。結果を出すには「検索を開始」を押してください。');
+    if(r.todo.length>300)log('時間を短くするには、仕入値の上限・カテゴリ・ランキングの上限などで絞ってください。');}
   catch(e){explain(e);}finally{busy(false);}
 };
 $('form').onsubmit=async ev=>{

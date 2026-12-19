@@ -24,7 +24,9 @@ body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font-body);
 .wrap{max-width:1440px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-right)) 48px max(16px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:16px}
 header h1{margin:0;font-size:1.5rem}
 header p{margin:2px 0 0;color:var(--muted);font-size:.88rem}
-.grid{display:grid;grid-template-columns:340px minmax(0,1fr);gap:16px;align-items:start}
+.grid{display:grid;grid-template-columns:320px minmax(0,1fr);gap:16px;align-items:start}
+.grid.wide{grid-template-columns:minmax(0,1fr)}
+.grid.wide #form{display:none}
 @media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
 .panel h2{margin:0;font-size:.95rem}
@@ -56,15 +58,17 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .tools select{flex:0 1 200px;width:auto}
 .count{color:var(--muted);font-size:.82rem;margin-left:auto}
 .tbl{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:6px}
-table{border-collapse:collapse;width:100%;min-width:1300px;font-size:.82rem}
-th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
-th{position:sticky;top:0;background:var(--surface);color:var(--muted);font-weight:500;white-space:nowrap;cursor:pointer;font-size:.76rem}
+table{border-collapse:collapse;width:100%;min-width:900px;font-size:.8rem}
+th,td{padding:6px 5px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{position:sticky;top:0;background:var(--surface);color:var(--muted);font-weight:500;white-space:nowrap;cursor:pointer;font-size:.74rem;line-height:1.3;vertical-align:bottom}
 th[aria-sort=ascending]::after{content:" ▲";color:var(--accent)}
 th[aria-sort=descending]::after{content:" ▼";color:var(--accent)}
 tbody tr:nth-child(even){background:var(--zebra)}
 td.num{text-align:right;font-family:var(--font-num);white-space:nowrap}
 th.num{text-align:right}
-td.name{min-width:240px;max-width:360px}
+td.name{min-width:160px;max-width:300px}
+td.name a{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+td.name small{display:block;color:var(--muted);font-size:.72rem;margin-top:2px}
 td.name a{color:var(--fg)}
 td.cat{color:var(--muted);font-size:.76rem;min-width:120px}
 td.asin{font-family:var(--font-num)}
@@ -166,9 +170,10 @@ a.k{color:var(--accent)}
         <select id="fcat" aria-label="カテゴリで絞り込み"><option value="">すべてのカテゴリ</option></select>
         <label class="chk"><input id="flow" type="checkbox"> 安い出品者ありのみ</label>
         <button type="button" class="ghost" id="dl">CSVで保存</button>
+        <button type="button" class="ghost" id="wide" aria-pressed="false">条件を隠して表を広く</button>
         <span class="count" id="count"></span>
       </div>
-      <div class="tbl"><table><thead><tr id="head"></tr></thead><tbody id="body"><tr><td class="empty" colspan="15">結果はここに表示されます。</td></tr></tbody></table></div>
+      <div class="tbl"><table><thead><tr id="head"></tr></thead><tbody id="body"><tr><td class="empty" colspan="14">結果はここに表示されます。</td></tr></tbody></table></div>
     </section>
   </div>
 </div>
@@ -394,9 +399,9 @@ function build(asins,cached,s){
 }
 
 // ---------- 結果表
-const COLS=[{k:'name',l:'商品名',t:'s'},{k:'asin',l:'ASIN',t:'s'},{k:'cat',l:'カテゴリ',t:'s'},{k:'sellers',l:'出品者数',t:'n'},{k:'sold',l:'月間購入数',t:'n'},
- {k:'buy',l:'仕入値',t:'n'},{k:'sell',l:'売値(90日平均)',t:'n'},{k:'drop',l:'値下がり率',t:'n',pct:1},{k:'fee',l:'販売手数料',t:'n'},{k:'fba',l:'FBA手数料',t:'n'},
- {k:'profit',l:'利益',t:'n',hl:1},{k:'margin',l:'利益率',t:'n',pct:1},{k:'low',l:'Amazonより安い出品者',t:'n'},{k:'lowProfit',l:'その価格で売った場合の利益(参考)',t:'n'},{k:'keepa',l:'Keepa',t:'x'}];
+const COLS=[{k:'name',l:'商品名 / カテゴリ',t:'s'},{k:'asin',l:'ASIN',t:'s'},{k:'sellers',l:'出品<br>者数',t:'n'},{k:'sold',l:'月間<br>購入数',t:'n'},
+ {k:'buy',l:'仕入値',t:'n'},{k:'sell',l:'売値<br>(90日平均)',t:'n'},{k:'drop',l:'値下が<br>り率',t:'n',pct:1},{k:'fee',l:'販売<br>手数料',t:'n'},{k:'fba',l:'FBA<br>手数料',t:'n'},
+ {k:'profit',l:'利益',t:'n',hl:1},{k:'margin',l:'利益率',t:'n',pct:1},{k:'low',l:'Amazonより<br>安い出品者',t:'n'},{k:'lowProfit',l:'その価格で<br>売った利益<br>(参考)',t:'n'},{k:'keepa',l:'Keepa',t:'x'}];
 let sortK='profit',dir=-1,SHOWN=[];
 function head(){$('head').innerHTML=COLS.map(c=>`<th class="${c.t==='n'?'num':''}" data-k="${c.k}" ${c.k===sortK?`aria-sort="${dir<0?'descending':'ascending'}"`:''}>${c.l}</th>`).join('');}
 function render(res){
@@ -415,14 +420,16 @@ function draw(){
   $('count').textContent=`${SHOWN.length} / ${RESULT.length} 件表示`;
   const f=(v,c)=>v==null?'<span class="dash">—</span>':c.pct?Number(v).toFixed(1)+'%':Number(v).toLocaleString('ja-JP');
   $('body').innerHTML=SHOWN.map(r=>'<tr>'+COLS.map(c=>{
-    if(c.k==='name')return `<td class="name"><a href="https://www.amazon.co.jp/dp/${esc(r.asin)}" target="_blank" rel="noopener">${esc(r.name)}</a></td>`;
+    if(c.k==='name')return `<td class="name"><a href="https://www.amazon.co.jp/dp/${esc(r.asin)}" target="_blank" rel="noopener" title="${esc(r.name)}">${esc(r.name)}</a><small>${esc(r.cat)}</small></td>`;
     if(c.k==='keepa')return `<td><a class="k" href="https://keepa.com/#!product/5-${esc(r.asin)}" target="_blank" rel="noopener">Keepa</a></td>`;
     if(c.t==='s')return `<td class="${c.k}">${esc(r[c.k])}</td>`;
     return `<td class="num${c.hl?' profit':''}${c.k==='lowProfit'&&r[c.k]<0?' neg':''}">${f(r[c.k],c)}</td>`;}).join('')+'</tr>').join('')
-    ||'<tr><td class="empty" colspan="15">該当する商品はまだありません。</td></tr>';
+    ||'<tr><td class="empty" colspan="14">該当する商品はまだありません。</td></tr>';
 }
 $('head').onclick=e=>{const th=e.target.closest('th');if(!th)return;const k=th.dataset.k;if(k==='keepa')return;
   if(k===sortK)dir=-dir;else{sortK=k;dir=COLS.find(c=>c.k===k).t==='n'?-1:1;}head();draw();};
+$('wide').onclick=()=>{const g=document.querySelector('.grid');const w=g.classList.toggle('wide');$('wide').textContent=w?'条件を表示':'条件を隠して表を広く';$('wide').setAttribute('aria-pressed',w);store.set('karitori_wide',w?'1':'');};
+if(store.get('karitori_wide')){document.querySelector('.grid').classList.add('wide');$('wide').textContent='条件を表示';$('wide').setAttribute('aria-pressed','true');}
 $('q').oninput=draw;$('fcat').onchange=draw;$('flow').onchange=draw;
 $('dl').onclick=()=>{
   if(!SHOWN.length)return;

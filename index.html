@@ -77,6 +77,17 @@ td.asin{font-family:var(--font-num)}
 .dash{color:var(--muted)}
 a.k{color:var(--accent)}
 .empty{padding:24px;color:var(--muted);text-align:center}
+.hist summary{cursor:pointer;font-weight:600;font-size:.9rem}
+.hist ol{list-style:none;margin:8px 0 0;padding:0 4px 0 0;display:flex;flex-direction:column;gap:6px;max-height:420px;overflow-y:auto}
+.hist li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:var(--bg)}
+.hist li.on{border-color:var(--accent);background:var(--accent-soft)}
+.hist .when{font-family:var(--font-num);font-size:.8rem;white-space:nowrap}
+.hist .when b{display:block;color:var(--accent);font-size:.95rem}
+.hist .cond{font-size:.76rem;color:var(--muted);min-width:0}
+.hist .acts{display:flex;gap:6px;flex-wrap:wrap}
+.hist .acts button{padding:4px 10px;font-size:.78rem;font-weight:500}
+.hist .none{color:var(--muted);font-size:.82rem;margin:8px 0 0}
+@media (max-width:640px){.hist li{grid-template-columns:minmax(0,1fr)}}
 .keyrow{display:flex;gap:6px}
 .keyrow input{flex:1}
 .keyrow button{padding:6px 10px;font-weight:500}
@@ -157,6 +168,11 @@ a.k{color:var(--accent)}
         <div class="stat"><b id="sLack">0</b><span>件 データ不足</span></div>
       </div>
 
+      <details class="panel hist" id="hist">
+        <summary id="histSum">検索履歴（最新100件まで保存）</summary>
+        <ol id="histList"></ol>
+      </details>
+
       <aside class="note">
         <ul>
           <li>売値の「90日平均」はセール前の定価期間を含み、実際の売値より高く出ることがあります。Keepa のグラフで確認してから仕入れてください。</li>
@@ -194,10 +210,13 @@ for(const [box,name] of [['cats','c'],['catsEx','x']]){
 function loadForm(){
   const k=store.get('karitori_key'); if(k)$('key').value=k;
   let s={};try{s=JSON.parse(store.get('karitori_settings')||'{}')}catch(e){}
-  FIELDS.forEach(f=>{if(s[f]!=null)$(f).value=s[f]});
-  if(s.dropCheaper)$('dropCheaper').checked=true;
-  (s.cats||[]).forEach(c=>{const el=document.querySelector(`input[name=c][value="${c}"]`);if(el)el.checked=true});
-  (s.catsEx||[]).forEach(c=>{const el=document.querySelector(`input[name=x][value="${c}"]`);if(el)el.checked=true});
+  applySettings(s);
+}
+function applySettings(s){
+  FIELDS.forEach(f=>{if(s[f]!==undefined)$(f).value=s[f]??''});
+  $('dropCheaper').checked=!!s.dropCheaper;
+  document.querySelectorAll('input[name=c]').forEach(el=>el.checked=(s.cats||[]).includes(el.value));
+  document.querySelectorAll('input[name=x]').forEach(el=>el.checked=(s.catsEx||[]).includes(el.value));
 }
 function readForm(){
   const n=id=>{const v=$(id).value.trim();return v===''?null:Number(v)};
@@ -277,7 +296,51 @@ async function findAsins(k,s){
 
 // ---------- その日の取得済みデータ（IndexedDB）
 const today=()=>new Date(Date.now()+9*3600e3).toISOString().slice(0,10);
-function idb(){return new Promise((ok,ng)=>{const r=indexedDB.open('karitori',1);r.onupgradeneeded=()=>r.result.createObjectStore('p');r.onsuccess=()=>ok(r.result);r.onerror=()=>ng(r.error);});}
+function idb(){return new Promise((ok,ng)=>{const r=indexedDB.open('karitori',2);
+  r.onupgradeneeded=()=>{const db=r.result;if(!db.objectStoreNames.contains('p'))db.createObjectStore('p');if(!db.objectStoreNames.contains('h'))db.createObjectStore('h',{keyPath:'id'});};
+  r.onsuccess=()=>ok(r.result);r.onerror=()=>ng(r.error);});}
+// ---------- 検索履歴（最新100件）
+const HIST_MAX=100;
+async function histAll(){try{const db=await idb();return await new Promise(ok=>{const req=db.transaction('h').objectStore('h').getAll();req.onsuccess=()=>ok((req.result||[]).sort((a,b)=>b.id-a.id));req.onerror=()=>ok([]);});}catch(e){return [];}}
+async function histAdd(entry){
+  try{const db=await idb();const all=await histAll();
+    await new Promise(ok=>{const tx=db.transaction('h','readwrite');const st=tx.objectStore('h');st.put(entry);
+      all.slice(HIST_MAX-1).forEach(h=>st.delete(h.id));tx.oncomplete=ok;tx.onerror=ok;});}catch(e){}
+  drawHist(entry.id);
+}
+async function histDel(id){try{const db=await idb();await new Promise(ok=>{const tx=db.transaction('h','readwrite');tx.objectStore('h').delete(id);tx.oncomplete=ok;tx.onerror=ok;});}catch(e){}drawHist();}
+function describe(s){
+  const p=[`利益${s.profit}円・${s.margin}%以上`,`月間${s.sold}以上`,`出品者${s.sellers}${s.sellersMax?'〜'+s.sellersMax:''}人`];
+  if(s.priceMin||s.priceMax)p.push(`仕入値 ${s.priceMin?s.priceMin.toLocaleString():''}〜${s.priceMax?s.priceMax.toLocaleString():''}円`);
+  if(s.rankMax)p.push(`ランキング${s.rankMax.toLocaleString()}位以内`);
+  if(s.dropPct)p.push(`値下がり${s.dropPct}%以上`);
+  if(s.cats&&s.cats.length)p.push('カテゴリ: '+s.cats.join('・'));
+  if(s.catsEx&&s.catsEx.length)p.push('除外: '+s.catsEx.join('・'));
+  if(s.brandsEx)p.push('除外ブランド: '+s.brandsEx);
+  if(s.dropCheaper)p.push('安い出品者ありを除外');
+  return p.join(' / ');
+}
+let HIST_ON=null;
+async function drawHist(activeId){
+  if(activeId!==undefined)HIST_ON=activeId;
+  const all=await histAll();
+  $('histSum').textContent=`検索履歴 ${all.length} 件（最新100件まで保存・押すと開きます）`;
+  if(!all.length){$('histList').innerHTML='<li class="none" style="display:block;border:0;background:none;padding:0">検索が終わると、ここに結果が残ります（最新100件まで）。</li>';return;}
+  $('histList').innerHTML=all.map(h=>`<li class="${h.id===HIST_ON?'on':''}">
+    <div class="when"><b>${h.hits} 件</b>${esc(new Date(h.id).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}))}</div>
+    <div class="cond">${h.kind==='local'?'［取得済みで絞り込み］':'［検索］'} ${esc(describe(h.s))}</div>
+    <div class="acts"><button type="button" class="ghost" data-act="show" data-id="${h.id}">結果を表示</button><button type="button" class="ghost" data-act="cond" data-id="${h.id}">この条件に戻す</button><button type="button" class="ghost" data-act="del" data-id="${h.id}" aria-label="この履歴を削除">削除</button></div></li>`).join('');
+}
+$('histList').onclick=async e=>{
+  const b=e.target.closest('button[data-act]');if(!b)return;const id=Number(b.dataset.id);
+  const h=(await histAll()).find(x=>x.id===id);if(!h)return drawHist();
+  if(b.dataset.act==='del'){if(HIST_ON===id)HIST_ON=null;return histDel(id);}
+  if(b.dataset.act==='cond'){applySettings(h.s);title('履歴の条件に戻しました');log(`${new Date(h.id).toLocaleString('ja-JP')} の条件をフォームに戻しました。`);return;}
+  render(h);HIST_ON=id;drawHist();
+  title(`履歴を表示中: ${new Date(h.id).toLocaleString('ja-JP')} の結果（${h.hits} 件）`);
+  log('価格はその検索をした時点のものです。今の価格は Amazon・Keepa のリンクで確認してください。');
+};
+async function saveHist(res,s,kind){await histAdd({id:Date.now(),kind,s:JSON.parse(JSON.stringify(s)),rows:res.rows,hits:res.hits,checked:res.checked,lack:res.lack});}
 async function cacheGetAll(){
   try{const db=await idb();return await new Promise(ok=>{const out={};const tx=db.transaction('p');const st=tx.objectStore('p');
     const req=st.openCursor();req.onsuccess=()=>{const c=req.result;if(c){if(c.value.d===today())out[c.key]=c.value;c.continue();}else ok(out);};req.onerror=()=>ok(out);});}
@@ -366,6 +429,7 @@ $('form').onsubmit=async ev=>{
     const res=build(asins,cached,s);render(res);
     title(`完了: 該当 ${res.hits} 件`);
     log(`完了: 該当 ${res.hits} 件 / 判定 ${res.checked} 件 / データ不足 ${res.lack} 件`);
+    await saveHist(res,s,'search');
   }catch(e){explain(e);}finally{busy(false);}
 };
 function matchSearch(p,s){
@@ -389,6 +453,7 @@ $('local').onclick=async()=>{
   title(`完了: 該当 ${res.hits} 件（取得済みデータから）`);
   log(`今日取得した ${all.length} 件のうち、条件に合う ${res.checked} 件を判定 → 該当 ${res.hits} 件（トークン不要）`);
   log('取得済みの中から探すため、まだ取得していない商品は含まれません。新しい商品も探すときは「検索を開始」を押してください。');
+  await saveHist(res,s,'local');
 };
 function build(asins,cached,s){
   const brands=(s.brandsEx||'').replace(/、/g,',').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
@@ -439,7 +504,7 @@ $('dl').onclick=()=>{
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+[hd.join(',')].concat(lines).join('\r\n')],{type:'text/csv'}));
   a.download=`刈り取り候補_${today()}.csv`;a.click();
 };
-loadForm();head();
+loadForm();head();drawHist();
 </script>
 </body>
 </html>
